@@ -63,6 +63,7 @@ h1{font-size:18px;font-weight:700;letter-spacing:.5px}
 #menu[hidden]{display:none}
 #menu .box{background:#1c1c21;border-radius:18px;padding:22px;width:min(340px,90vw);display:flex;flex-direction:column;gap:10px}
 #menu h3{font-size:18px}
+#cloudBox .hint{color:var(--muted);font-size:13px;line-height:1.45;margin:0}
 #menu .small{color:var(--muted);font-size:13px;line-height:1.45}
 #menu .wide{width:100%;height:46px;font-size:15px}
 #menu .main{background:var(--accent)}
@@ -133,7 +134,9 @@ input[type=file]{display:none}
 </div>
 <div id="menu" hidden>
   <div class="box">
-    <h3>Backup</h3>
+    <h3>Cloud save</h3>
+    <div id="cloudBox"></div>
+    <h3>Backup file</h3>
     <p class="small">Saves your favorites and For You history to a small file (save it to Files, iCloud, or email it to yourself). Your photos aren’t inside it — they stay in your Photos app. On a new phone: add your photos, then restore.</p>
     <button class="btn wide main" id="bkSave">⬇️ Save backup</button>
     <label class="btn wide" for="bkFile">⬆️ Restore backup</label>
@@ -157,6 +160,7 @@ input[type=file]{display:none}
 <div id="undo" hidden><span>Deleted</span><button class="btn" id="undoBtn">Undo</button></div>
 <div id="toast"></div>
 
+<script src="cloud.js?v=13"></script>
 <script>
 /* ---------- storage (IndexedDB for files, localStorage for favorites & position) ---------- */
 const timeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
@@ -192,7 +196,7 @@ const thumbDel = id => idb('readwrite', s => s.delete(id), 'thumbs');
 navigator.storage?.persist?.();
 
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
-const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} if ((k === 'favs' || k === 'stats') && window.cloud) cloud.soon(); };
 
 /* ---------- state ---------- */
 const $ = s => document.querySelector(s);
@@ -1011,6 +1015,7 @@ function applyRestore(data) {
 $('#menuBtn').onclick = () => {
   const last = load('lastBackup', 0);
   $('#bkLast').textContent = last ? `Last backup: ${new Date(last).toLocaleDateString()}` : 'No backup yet';
+  if (window.cloud) cloud.ui();
   $('#menu').hidden = false;
 };
 $('#menuClose').onclick = () => { $('#menu').hidden = true; };
@@ -1057,8 +1062,25 @@ $('#bkFile').addEventListener('change', async e => {
     (r.missing ? ` · ${r.missing} photos aren’t here yet — add them and they’ll pick it up automatically` : ''), 6000);
 });
 
+/* ---------- cloud save: favorites + For You history to private Rat-lab-saves repo (photos never leave the phone) ---------- */
+function cloudCollect() {
+  const data = { app: 'shuffle', version: 1, favs: [], stats: {} };
+  for (const id of favs) { const k = keyOf(id); if (k) data.favs.push(k); }
+  for (const [id, s] of Object.entries(stats)) { const k = keyOf(id); if (k) data.stats[k] = s; }
+  const pend = load('pendingRestore', null);
+  if (pend) {
+    for (const k of pend.favs || []) if (!data.favs.includes(k)) data.favs.push(k);
+    for (const [k, s] of Object.entries(pend.stats || {})) data.stats[k] ??= s;
+  }
+  data.favs.sort();
+  return data;
+}
+window.cloud = RLCloud({ file: 'swiper.json', name: 'Shuffle', box: 'cloudBox', btn: 'btn wide', primary: 'main', delay: 60000,
+  toast: m => toast(m, 3000), collect: cloudCollect,
+  merge: d => { applyRestore(d); updateUI(); } });
+
 /* ---------- updates: the page checks GitHub for a newer version of itself ---------- */
-const APP_VERSION = '12';
+const APP_VERSION = '13';
 async function checkUpdate() {
   try {
     const res = await fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' });
@@ -1164,6 +1186,7 @@ addEventListener('pagehide', goHome);
   saveFavs();
   show();
   goHome();
+  cloud.pull();
 })();
 </script>
 </body>
