@@ -82,6 +82,13 @@ h1{font-size:18px;font-weight:700;letter-spacing:.5px}
 .vstate[data-s=load]::after{content:'';width:42px;height:42px;border-radius:50%;border:4px solid #ffffff40;border-top-color:#fff;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .err small{color:#6b6b73;font-size:12px}
+#whatsnew{position:fixed;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;z-index:46}
+#whatsnew[hidden]{display:none}
+#whatsnew .box{background:#1c1c21;border-radius:18px;padding:22px;width:min(340px,90vw);display:flex;flex-direction:column;gap:12px}
+#whatsnew h3{font-size:19px}
+#whatsnew ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:15px;line-height:1.4;color:#e4e4e7}
+#whatsnew .wide{width:100%;height:46px;font-size:15px}
+#whatsnew .main{background:var(--accent)}
 #toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#000c;padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:opacity .2s;z-index:50;pointer-events:none}
 #toast.show{opacity:1}
 .burst{position:fixed;font-size:90px;color:var(--accent);pointer-events:none;z-index:8;transform:translate(-50%,-50%) scale(.3);opacity:0;animation:pop .7s ease-out forwards}
@@ -116,7 +123,7 @@ input[type=file]{display:none}
 
 <footer>
   <div class="row">
-    <button class="btn" id="menuBtn" title="Backup">⋯</button>
+    <button class="btn" id="menuBtn" title="Settings">⚙️</button>
     <button class="btn" id="del" title="Delete">🗑</button>
     <button class="btn" id="mute" title="Sound" hidden>🔇</button>
   </div>
@@ -134,6 +141,7 @@ input[type=file]{display:none}
 </div>
 <div id="menu" hidden>
   <div class="box">
+    <h2 style="font-size:22px">⚙️ Settings</h2>
     <h3>Cloud save</h3>
     <div id="cloudBox"></div>
     <h3>Backup file</h3>
@@ -143,8 +151,15 @@ input[type=file]{display:none}
     <input type="file" id="bkFile" accept=".json,application/json">
     <p class="small" id="bkLast"></p>
     <p class="small" id="verText"></p>
-    <button class="btn wide" id="reloadBtn">🔄 Reload app</button>
+    <button class="btn wide" id="reloadBtn">🔄 Update app</button>
     <button class="btn wide" id="menuClose">Close</button>
+  </div>
+</div>
+<div id="whatsnew" hidden>
+  <div class="box">
+    <h3 id="wnTitle"></h3>
+    <ul id="wnList"></ul>
+    <button class="btn wide main" id="wnOk">Got it</button>
   </div>
 </div>
 <div id="home">
@@ -154,7 +169,8 @@ input[type=file]{display:none}
   <button class="btn go" id="hAll">▶︎ Pictures</button>
   <button class="btn" id="hFy">✨ For You</button>
   <button class="btn" id="hFav">★ Favorites</button>
-  <button class="btn" id="hBackup">⋯ Backup</button>
+  <button class="btn" id="hNaughty">😈 Naughty</button>
+  <button class="btn" id="hBackup">⚙️ Settings</button>
 </div>
 <button class="btn" id="update" hidden>✨ New version — tap to update</button>
 <div id="undo" hidden><span>Deleted</span><button class="btn" id="undoBtn">Undo</button></div>
@@ -195,6 +211,7 @@ const thumbPut = v => idb('readwrite', s => s.put(v), 'thumbs');
 const thumbDel = id => idb('readwrite', s => s.delete(id), 'thumbs');
 navigator.storage?.persist?.();
 
+const wasReturning = (() => { try { return !!(localStorage.getItem('state') || localStorage.getItem('seenVersion')); } catch { return false; } })();
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} if ((k === 'favs' || k === 'stats') && window.cloud) cloud.soon(); };
 
@@ -221,7 +238,12 @@ const saveCur = () => save('cur', curId);
 let atHome = true;                 // privacy menu shows first
 let soundBlocked = false;           // iPhone refused to play with sound
 let fy = false, feed = [];          // For You mode + its running feed
-const view = () => fy ? feed : favOnly ? order.filter(id => favs.has(id)) : order;
+let naughty = false;                // Naughty: its own private category
+const isVault = id => !!items.get(id)?.vault;
+const view = () => naughty ? order.filter(isVault)
+  : fy ? feed
+  : favOnly ? order.filter(id => favs.has(id) && !isVault(id))
+  : order.filter(id => !isVault(id));
 const current = () => items.get(curId);
 const curVideo = () => card?.querySelector('video');
 const typeOf = p => /\.(mp4|webm|mov|m4v|ogv)$/i.test(p) ? 'video' : 'image';
@@ -284,7 +306,7 @@ function baseScore(id) {
 // photos taken around the same time (IMG_1234 next to IMG_1240) get a boost when you liked one of them
 const collator = new Intl.Collator(undefined, { numeric: true });
 function similarBoosts() {
-  const ids = [...items.keys()].sort((a, b) => collator.compare(items.get(a).name || a, items.get(b).name || b));
+  const ids = [...items.keys()].filter(id => !isVault(id)).sort((a, b) => collator.compare(items.get(a).name || a, items.get(b).name || b));
   const boost = new Map();
   ids.forEach((id, p) => {
     if (!(favs.has(id) || baseScore(id) >= 2.2)) return;
@@ -310,8 +332,8 @@ function extendFeed(count = 20) {
   const i = Math.max(0, feed.indexOf(curId));
   const block = new Set(feed.slice(i - 2 < 0 ? 0 : i - 2));                       // what's on screen / coming up
   feed.slice(-Math.min(40, Math.floor(items.size * 0.6))).forEach(id => block.add(id)); // and the recent past
-  let pool = [...items.keys()].filter(id => !block.has(id));
-  if (!pool.length) pool = [...items.keys()].filter(id => !feed.slice(Math.max(0, i - 2)).includes(id));
+  let pool = [...items.keys()].filter(id => !block.has(id) && !isVault(id));
+  if (!pool.length) pool = [...items.keys()].filter(id => !isVault(id) && !feed.slice(Math.max(0, i - 2)).includes(id));
   const w = pool.map(id => weight(id, now, boost));
   const picks = [];
   while (picks.length < count && pool.length) {
@@ -336,10 +358,10 @@ function extendFeed(count = 20) {
   }
 }
 function ensureFeed() {
-  if (!items.size) { feed = []; return; }
-  feed = feed.filter(id => items.has(id));
+  if (![...items.keys()].some(id => !isVault(id))) { feed = []; return; }
+  feed = feed.filter(id => items.has(id) && !isVault(id));
   if (!feed.includes(curId)) {
-    feed = curId && items.has(curId) ? [curId] : [];
+    feed = curId && items.has(curId) && !isVault(curId) ? [curId] : [];
     extendFeed();
     if (!feed.includes(curId)) curId = feed[0];
   } else if (feed.length - feed.indexOf(curId) < 5) extendFeed();
@@ -641,9 +663,13 @@ function go(dir, speed = 0, fromDx = 0) {   // +1 = next, -1 = previous
 function updateUI() {
   const v = view(), it = current(), has = !!card;
   $('#empty').hidden = has;
-  $('#emptyText').innerHTML = notice || (items.size
-    ? 'No favorites yet.<br>Double-tap something you love ♥'
+  const anyRegular = [...items.keys()].some(id => !isVault(id));
+  $('#emptyText').innerHTML = notice || (naughty
+    ? 'Nothing here yet.<br>Tap <b>+</b> — anything you add here<br>only shows up in Naughty.'
+    : favOnly && anyRegular ? 'No favorites yet.<br>Double-tap something you love ♥'
     : 'Tap <b>+</b> to add photos &amp; videos');
+  $('#fyBtn').hidden = naughty;
+  $('#favOnly').hidden = naughty;
   $('#counter').textContent = !has ? '' : fy ? '✨ For You' : `${v.indexOf(curId) + 1} / ${v.length}`;
   const isFav = has && favs.has(curId);
   $('#fav').textContent = isFav ? '♥' : '♡';
@@ -788,13 +814,13 @@ document.addEventListener('keydown', e => {
 /* ---------- buttons ---------- */
 $('#fav').onclick = () => toggleFav();
 $('#favOnly').onclick = () => {
-  favOnly = !favOnly; fy = false;
+  favOnly = !favOnly; fy = false; naughty = false;
   toast(favOnly ? 'Favorites only' : 'Showing everything');
   saveState(); show();
 };
 $('#fyBtn').onclick = () => {
   finishAnim();
-  fy = !fy; favOnly = false;
+  fy = !fy; favOnly = false; naughty = false;
   if (fy) { feed = curId ? [curId] : []; }       // start a fresh feed from what you're looking at
   toast(fy ? '✨ For You' : 'Showing everything');
   saveState(); show();
@@ -935,6 +961,8 @@ $('#file').addEventListener('change', async e => {
 
   await ensureFingerprints();
   const seen = new Set(Object.values(fpMap));
+  const byFp = new Map(Object.entries(fpMap).map(([id, fp]) => [fp, id]));
+  let moved = 0;
   const total = files.length;
   let done = 0, added = 0, dupes = 0, first = null, full = false;
   const BATCH = 20;
@@ -944,16 +972,21 @@ $('#file').addEventListener('change', async e => {
     for (const f of files.slice(s, s + BATCH)) {
       let fp = null;
       try { fp = await fingerprint(f); } catch {}
-      if (fp && seen.has(fp)) { dupes++; continue; }
+      if (fp && seen.has(fp)) {
+        const ex = byFp.get(fp);
+        if (naughty && ex && items.has(ex) && !isVault(ex)) { setVault(ex, true); moved++; first ??= ex; }
+        else dupes++;
+        continue;
+      }
       if (fp) seen.add(fp);
       const id = 'local:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-      recs.push({ id, type: isVid(f) ? 'video' : 'image', blob: f, name: f.name, added: Date.now() });
+      recs.push({ id, type: isVid(f) ? 'video' : 'image', blob: f, name: f.name, added: Date.now(), vault: naughty });
       if (fp) fps[id] = fp;
     }
     try {
       if (recs.length) await idbPutMany(recs);
       for (const r of recs) {
-        items.set(r.id, { id: r.id, type: r.type, src: URL.createObjectURL(r.blob), blob: r.blob, name: r.name, local: true });
+        items.set(r.id, { id: r.id, type: r.type, src: URL.createObjectURL(r.blob), blob: r.blob, name: r.name, local: true, vault: !!r.vault });
         if (fps[r.id]) fpMap[r.id] = fps[r.id];
         insertRandom(r.id); first ??= r.id; added++;
       }
@@ -962,7 +995,7 @@ $('#file').addEventListener('change', async e => {
 
     done = Math.min(s + BATCH, total);
     progress(`${done} of ${total}`,
-      `${total - done} to go · ${added} added` + (dupes ? ` · ${dupes} duplicate${dupes > 1 ? 's' : ''} skipped` : ''),
+      `${total - done} to go · ${added} added` + (moved ? ` · ${moved} moved to Naughty` : '') + (dupes ? ` · ${dupes} duplicate${dupes > 1 ? 's' : ''} skipped` : ''),
       done / total);
     if (!card && first) { favOnly = false; curId = first; show(); } else updateUI();
     saveState();
@@ -982,11 +1015,20 @@ $('#file').addEventListener('change', async e => {
   else { updateUI(); preload(); }
 
   const dupeTxt = dupes ? `, skipped ${dupes} duplicate${dupes > 1 ? 's' : ''}` : '';
+  const movedTxt = moved ? `, moved ${moved} to Naughty` : '';
   if (full) toast(`Phone storage full — added ${added} of ${total}${dupeTxt}`, 5000);
-  else toast(added ? `Added ${added} ✨${dupeTxt}` : `All ${dupes} were already in your gallery`, 3500);
+  else toast(added || moved ? `Added ${added} ✨${movedTxt}${dupeTxt}` : `All ${dupes} were already in your gallery`, 3500);
+  if (moved) show();
 });
 
 /* ---------- backup & restore (favorites + For You history, matched by fingerprint) ---------- */
+function setVault(id, on) {
+  const it = items.get(id);
+  if (!it || !it.local || !!it.vault === on) return;
+  it.vault = on;
+  idb('readwrite', st => { const g = st.get(id); g.onsuccess = () => { if (g.result) { g.result.vault = on; st.put(g.result); } }; }).catch(() => {});
+  if (on) feed = feed.filter(x => x !== id);
+}
 const keyOf = id => id.startsWith('repo:') ? id : (fpMap[id] ? 'fp:' + fpMap[id] : null);
 function idByKey() {
   const m = new Map();
@@ -994,7 +1036,8 @@ function idByKey() {
   return m;
 }
 function applyRestore(data) {
-  const map = idByKey(), left = { favs: [], stats: {} };
+  const map = idByKey(), left = { favs: [], stats: {}, vault: [] };
+  for (const k of data.vault || []) { const id = map.get(k); if (id) setVault(id, true); else left.vault.push(k); }
   let f = 0, h = 0;
   for (const k of data.favs || []) {
     const id = map.get(k);
@@ -1008,7 +1051,7 @@ function applyRestore(data) {
     h++;
   }
   saveFavs(); save('stats', stats);
-  const missing = new Set([...left.favs, ...Object.keys(left.stats)]).size;
+  const missing = new Set([...left.favs, ...Object.keys(left.stats), ...left.vault]).size;
   if (missing) save('pendingRestore', left); else localStorage.removeItem('pendingRestore');
   return { f, h, missing };
 }
@@ -1024,12 +1067,14 @@ $('#bkSave').onclick = async () => {
   $('#menu').hidden = true;
   stopWatch(); startWatch();                     // count what you're looking at right now
   await ensureFingerprints(); progressDone();
-  const data = { app: 'shuffle', version: 1, saved: new Date().toISOString(), favs: [], stats: {} };
+  const data = { app: 'shuffle', version: 1, saved: new Date().toISOString(), favs: [], stats: {}, vault: [] };
+  for (const [id, it] of items) if (it.vault) { const k = keyOf(id); if (k) data.vault.push(k); }
   for (const id of favs) { const k = keyOf(id); if (k) data.favs.push(k); }
   for (const [id, s] of Object.entries(stats)) { const k = keyOf(id); if (k) data.stats[k] = s; }
   const pend = load('pendingRestore', null);     // keep stuff from an older backup that's still waiting for its photos
   if (pend) {
     for (const k of pend.favs || []) if (!data.favs.includes(k)) data.favs.push(k);
+    for (const k of pend.vault || []) if (!data.vault.includes(k)) data.vault.push(k);
     for (const [k, s] of Object.entries(pend.stats || {})) data.stats[k] ??= s;
   }
   const name = `shuffle-backup-${new Date().toISOString().slice(0, 10)}.json`;
@@ -1064,12 +1109,14 @@ $('#bkFile').addEventListener('change', async e => {
 
 /* ---------- cloud save: favorites + For You history to private Rat-lab-saves repo (photos never leave the phone) ---------- */
 function cloudCollect() {
-  const data = { app: 'shuffle', version: 1, favs: [], stats: {} };
+  const data = { app: 'shuffle', version: 1, favs: [], stats: {}, vault: [] };
+  for (const [id, it] of items) if (it.vault) { const k = keyOf(id); if (k) data.vault.push(k); }
   for (const id of favs) { const k = keyOf(id); if (k) data.favs.push(k); }
   for (const [id, s] of Object.entries(stats)) { const k = keyOf(id); if (k) data.stats[k] = s; }
   const pend = load('pendingRestore', null);
   if (pend) {
     for (const k of pend.favs || []) if (!data.favs.includes(k)) data.favs.push(k);
+    for (const k of pend.vault || []) if (!data.vault.includes(k)) data.vault.push(k);
     for (const [k, s] of Object.entries(pend.stats || {})) data.stats[k] ??= s;
   }
   data.favs.sort();
@@ -1080,7 +1127,24 @@ window.cloud = RLCloud({ file: 'swiper.json', name: 'Shuffle', box: 'cloudBox', 
   merge: d => { applyRestore(d); updateUI(); } });
 
 /* ---------- updates: the page checks GitHub for a newer version of itself ---------- */
-const APP_VERSION = '13';
+const APP_VERSION = '14';
+const WHATS_NEW = {
+  '14': [
+    '😈 New <b>Naughty</b> category on the Home Screen. Anything you add while you’re in it only shows up there — never in Pictures, For You or Favorites.',
+    'Adding a photo in Naughty that’s already in Pictures moves it over.',
+    '⚙️ The ⋯ menu is now <b>Settings</b>, with an <b>Update app</b> button.'
+  ]
+};
+function showWhatsNew() {
+  const seen = load('seenVersion', null);
+  const returning = wasReturning;                            // brand-new installs skip the pop-up
+  save('seenVersion', APP_VERSION);
+  if (!returning || seen === APP_VERSION || !WHATS_NEW[APP_VERSION]) return;
+  $('#wnTitle').textContent = `What’s new in Version ${APP_VERSION}`;
+  $('#wnList').innerHTML = WHATS_NEW[APP_VERSION].map(n => `<li>${n}</li>`).join('');
+  $('#whatsnew').hidden = false;
+}
+$('#wnOk').onclick = () => { $('#whatsnew').hidden = true; };
 async function checkUpdate() {
   try {
     const res = await fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' });
@@ -1105,13 +1169,19 @@ function goHome() {
   stopWatch();
   curVideo()?.pause();
   $('#menu').hidden = true;
-  const n = items.size;
-  $('#homeCount').textContent = n ? `${n} photo${n === 1 ? '' : 's'} & videos · ${favs.size} favorite${favs.size === 1 ? '' : 's'}` : 'Nothing added yet';
+  const n = [...items.keys()].filter(id => !isVault(id)).length;      // Naughty is never counted here
+  const nf = [...favs].filter(id => items.has(id) && !isVault(id)).length;
+  $('#homeCount').textContent = n ? `${n} photo${n === 1 ? '' : 's'} & videos · ${nf} favorite${nf === 1 ? '' : 's'}` : 'Nothing added yet';
   $('#home').hidden = false;
 }
+const spot = { reg: null, nau: null };          // remember your place in each side separately
 function enter(mode) {
   finishAnim();
-  if (mode === 'fy' && !fy) { fy = true; favOnly = false; feed = curId ? [curId] : []; }
+  spot[naughty ? 'nau' : 'reg'] = curId;
+  naughty = mode === 'naughty';
+  if (spot[naughty ? 'nau' : 'reg']) curId = spot[naughty ? 'nau' : 'reg'];
+  if (naughty) { fy = false; favOnly = false; }
+  if (mode === 'fy' && !fy) { fy = true; favOnly = false; feed = curId && !isVault(curId) ? [curId] : []; }
   if (mode === 'fav') { fy = false; favOnly = true; }
   if (mode === 'all') { fy = false; favOnly = false; }
   saveState();
@@ -1122,6 +1192,7 @@ function enter(mode) {
 $('#hAll').onclick = () => enter('all');
 $('#hFy').onclick = () => enter('fy');
 $('#hFav').onclick = () => enter('fav');
+$('#hNaughty').onclick = () => enter('naughty');
 $('#hBackup').onclick = () => $('#menuBtn').click();
 $('#homeBtn').onclick = goHome;
 // leaving the app (or switching apps) hides everything, so the app-switcher preview is private too
@@ -1147,7 +1218,7 @@ addEventListener('pagehide', goHome);
   for (const r of rows) {
     try {
       if (!r || !r.blob) continue;
-      items.set(r.id, { id: r.id, type: r.type, src: URL.createObjectURL(r.blob), blob: r.blob, name: r.name, local: true });
+      items.set(r.id, { id: r.id, type: r.type, src: URL.createObjectURL(r.blob), blob: r.blob, name: r.name, local: true, vault: !!r.vault });
     } catch {}
   }
   if (!notice) {   // forget fingerprints of things that no longer exist
@@ -1186,6 +1257,7 @@ addEventListener('pagehide', goHome);
   saveFavs();
   show();
   goHome();
+  showWhatsNew();
   cloud.pull();
 })();
 </script>
