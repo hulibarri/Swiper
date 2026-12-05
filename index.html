@@ -176,7 +176,7 @@ input[type=file]{display:none}
 <div id="undo" hidden><span>Deleted</span><button class="btn" id="undoBtn">Undo</button></div>
 <div id="toast"></div>
 
-<script src="cloud.js?v=13"></script>
+<script src="cloud.js?v=15"></script>
 <script>
 /* ---------- storage (IndexedDB for files, localStorage for favorites & position) ---------- */
 const timeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
@@ -1127,8 +1127,9 @@ window.cloud = RLCloud({ file: 'swiper.json', name: 'Shuffle', box: 'cloudBox', 
   merge: d => { applyRestore(d); updateUI(); } });
 
 /* ---------- updates: the page checks GitHub for a newer version of itself ---------- */
-const APP_VERSION = '14';
+const APP_VERSION = '15';
 const WHATS_NEW = {
+  '15': ['☁️ Cloud save now runs on Rat Lab’s own server (saves.ratlabgolf.com). Same key, nothing to do — your favorites came over automatically.'],
   '14': [
     '😈 New <b>Naughty</b> category on the Home Screen. Anything you add while you’re in it only shows up there — never in Pictures, For You or Favorites.',
     'Adding a photo in Naughty that’s already in Pictures moves it over.',
